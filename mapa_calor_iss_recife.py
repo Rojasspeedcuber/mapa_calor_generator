@@ -1,4 +1,6 @@
+import io
 import unicodedata
+from pathlib import Path
 
 import geopandas as gpd
 import matplotlib.pyplot as plt
@@ -7,12 +9,43 @@ from matplotlib.cm import ScalarMappable
 from matplotlib.colors import LogNorm
 from matplotlib.ticker import FuncFormatter
 
-CSV_PATH = "bairro_iss_homolog.csv"
-GEOJSON_PATH = "bairros-do-recife.geojson"
-SAIDA_PATH = "mapa_calor_iss_recife.png"
+BASE_DIR = Path(__file__).parent
+CSV_PATH = BASE_DIR / "data" / "bairro_iss_homolog.csv"
+GEOJSON_PATH = BASE_DIR / "data" / "bairros-do-recife.geojson"
+SAIDA_PATH = BASE_DIR / "mapa_calor_iss_recife.png"
 
 IGNORAR = {"NAO IDENTIFICADO", "TESTE"}
-ALIASES = {"STO AMARO": "SANTO AMARO"}
+ALIASES = {
+    "STO AMARO": "SANTO AMARO",
+    "PARANAMIRIM": "PARNAMIRIM",
+    "SANTO ANTNIO": "SANTO ANTONIO",
+    "SANTA ANTONIO": "SANTO ANTONIO",
+    "STO ANTONIO": "SANTO ANTONIO",
+    "ENCRIZILHADA": "ENCRUZILHADA",
+    "CAMPO GRRANDE": "CAMPO GRANDE",
+    "BOA VIAJEM": "BOA VIAGEM",
+    "BOA VIAGEM/ RECIFE / PE": "BOA VIAGEM",
+    "BOBA VISTA": "BOA VISTA",
+    "BOA VISTA - RECIFE, PE": "BOA VISTA",
+    "'- BOA VISTA - RECIFE, PE": "BOA VISTA",
+    "CODEIRO": "CORDEIRO",
+    "COREDIRO": "CORDEIRO",
+    "VARZRA": "VARZEA",
+    "VARZEA - RECIFE/PE": "VARZEA",
+    "CIADE UNIVERSITARIA": "CIDADE UNIVERSITARIA",
+    "AGUA FRIAR": "AGUA FRIA",
+    "ALTO STA TEREZINHA": "ALTO SANTA TEREZINHA",
+    "BAIRRO DAS GRACAS": "GRACAS",
+    "FREG DAS GRACAS": "GRACAS",
+    "GRACA": "GRACAS",
+    "ENGENHO DO MEIO RECIFE": "ENGENHO DO MEIO",
+    "ILHA DO RETIRO RECIFE": "ILHA DO RETIRO",
+    "IMBIREIBEIRA": "IMBIRIBEIRA",
+    "TAMARINEIRARE": "TAMARINEIRA",
+    "BEBERIBE RECIFE": "BEBERIBE",
+    "PINA - RECIFE/PE": "PINA",
+}
+COLUNAS_OBRIGATORIAS = {"BAIRRO", "QTD_NOTAS", "VALOR_ISS"}
 
 
 def normalizar(texto):
@@ -20,30 +53,37 @@ def normalizar(texto):
     return " ".join(texto.upper().split())
 
 
-def ler_csv(caminho):
+def ler_csv(conteudo):
     try:
-        return pd.read_csv(caminho, sep=";", encoding="utf-8-sig")
+        return pd.read_csv(io.BytesIO(conteudo), sep=";", encoding="utf-8-sig")
     except UnicodeDecodeError:
-        return pd.read_csv(caminho, sep=";", encoding="cp1252")
+        return pd.read_csv(io.BytesIO(conteudo), sep=";", encoding="cp1252")
+
+
+def validar_colunas(iss):
+    faltando = COLUNAS_OBRIGATORIAS - set(iss.columns)
+    if faltando:
+        raise ValueError("Colunas ausentes no CSV: " + ", ".join(sorted(faltando)))
 
 
 def formatar_reais(valor, _):
     return f"R$ {valor:,.0f}".replace(",", "X").replace(".", ",").replace("X", ".")
 
 
-def main():
-    iss = ler_csv(CSV_PATH)
+def preparar_iss(iss_bruto):
+    iss = iss_bruto.copy()
     iss["CHAVE"] = iss["BAIRRO"].map(normalizar).replace(ALIASES)
     iss = iss[~iss["CHAVE"].isin(IGNORAR)]
-    iss = iss.groupby("CHAVE", as_index=False)[["QTD_NOTAS", "VALOR_ISS"]].sum()
+    return iss.groupby("CHAVE", as_index=False)[["QTD_NOTAS", "VALOR_ISS"]].sum()
 
-    bairros = gpd.read_file(GEOJSON_PATH)
+
+def gerar_mapa(iss_bruto, caminho_geojson=GEOJSON_PATH, nomes="maiores"):
+    iss = preparar_iss(iss_bruto)
+
+    bairros = gpd.read_file(caminho_geojson)
     bairros["CHAVE"] = bairros["EBAIRRNOME"].map(normalizar)
+    nao_encontrados = iss[~iss["CHAVE"].isin(bairros["CHAVE"])].sort_values("VALOR_ISS", ascending=False)
     bairros = bairros.merge(iss, on="CHAVE", how="left")
-
-    nao_encontrados = set(iss["CHAVE"]) - set(bairros["CHAVE"])
-    if nao_encontrados:
-        print("Bairros do CSV sem correspondência no mapa:", ", ".join(sorted(nao_encontrados)))
 
     com_dados = bairros["VALOR_ISS"].notna()
     bairros["VALOR_PLOT"] = bairros["VALOR_ISS"].clip(lower=1)
@@ -65,13 +105,20 @@ def main():
         linewidth=0.5,
     )
 
-    for _, linha in bairros[com_dados].nlargest(10, "VALOR_ISS").iterrows():
+    if nomes == "todos":
+        rotulos = bairros
+    elif nomes == "maiores":
+        rotulos = bairros[com_dados].nlargest(10, "VALOR_ISS")
+    else:
+        rotulos = bairros.iloc[0:0]
+
+    for _, linha in rotulos.iterrows():
         ponto = linha.geometry.representative_point()
         ax.annotate(
             linha["EBAIRRNOME"].title(),
             xy=(ponto.x, ponto.y),
             ha="center",
-            fontsize=8,
+            fontsize=6 if nomes == "todos" else 8,
             fontweight="bold",
             bbox=dict(boxstyle="round,pad=0.2", fc="white", alpha=0.7, lw=0),
         )
@@ -85,6 +132,18 @@ def main():
 
     ax.set_title("Mapa de calor do ISS por bairro - Recife", fontsize=16, fontweight="bold")
     ax.set_axis_off()
+
+    return fig, nao_encontrados
+
+
+def main():
+    iss = ler_csv(CSV_PATH.read_bytes())
+    validar_colunas(iss)
+    fig, nao_encontrados = gerar_mapa(iss)
+
+    if not nao_encontrados.empty:
+        print(f"{len(nao_encontrados)} bairros do CSV sem correspondência no mapa:")
+        print(nao_encontrados.to_string(index=False))
 
     fig.savefig(SAIDA_PATH, dpi=200, bbox_inches="tight")
     print(f"Mapa salvo em: {SAIDA_PATH}")
