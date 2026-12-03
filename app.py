@@ -3,7 +3,7 @@ import io
 import matplotlib.pyplot as plt
 import streamlit as st
 
-from mapa_calor_iss_recife import ler_csv, gerar_mapa, validar_colunas, formatar_reais
+from mapa_calor_iss_recife import ler_csv, gerar_mapa, validar_colunas, formatar_reais, TITULO_PADRAO
 
 
 def main():
@@ -38,8 +38,14 @@ def main():
     }
     escolha_nomes = st.radio("Nomes dos bairros no mapa", list(opcoes_nomes), horizontal=True)
 
+    titulo = st.text_input("Título do mapa", value=TITULO_PADRAO)
+
     with st.spinner("Gerando mapa..."):
-        fig, nao_encontrados = gerar_mapa(iss, nomes=opcoes_nomes[escolha_nomes])
+        fig, nao_encontrados = gerar_mapa(
+            iss,
+            nomes=opcoes_nomes[escolha_nomes],
+            titulo=titulo.strip() or TITULO_PADRAO,
+        )
 
     if not nao_encontrados.empty:
         total = formatar_reais(nao_encontrados["VALOR_ISS"].sum(), None)

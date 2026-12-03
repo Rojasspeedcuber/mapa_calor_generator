@@ -14,6 +14,8 @@ CSV_PATH = BASE_DIR / "data" / "bairro_iss_homolog.csv"
 GEOJSON_PATH = BASE_DIR / "data" / "bairros-do-recife.geojson"
 SAIDA_PATH = BASE_DIR / "mapa_calor_iss_recife.png"
 
+TITULO_PADRAO = "Mapa de calor do ISS por bairro - Recife"
+
 IGNORAR = {"NAO IDENTIFICADO", "TESTE"}
 ALIASES = {
     "STO AMARO": "SANTO AMARO",
@@ -77,7 +79,7 @@ def preparar_iss(iss_bruto):
     return iss.groupby("CHAVE", as_index=False)[["QTD_NOTAS", "VALOR_ISS"]].sum()
 
 
-def gerar_mapa(iss_bruto, caminho_geojson=GEOJSON_PATH, nomes="maiores"):
+def gerar_mapa(iss_bruto, caminho_geojson=GEOJSON_PATH, nomes="maiores", titulo=TITULO_PADRAO):
     iss = preparar_iss(iss_bruto)
 
     bairros = gpd.read_file(caminho_geojson)
@@ -130,7 +132,7 @@ def gerar_mapa(iss_bruto, caminho_geojson=GEOJSON_PATH, nomes="maiores"):
     cbar.formatter = FuncFormatter(formatar_reais)
     cbar.update_ticks()
 
-    ax.set_title("Mapa de calor do ISS por bairro - Recife", fontsize=16, fontweight="bold")
+    ax.set_title(titulo, fontsize=16, fontweight="bold")
     ax.set_axis_off()
 
     return fig, nao_encontrados
